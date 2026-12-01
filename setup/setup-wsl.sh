@@ -84,7 +84,7 @@ fi
 # ---------------------------------------------------------------- SageMath (optionnel mais conseillé par le guide)
 # Le plus simple et le plus fiable : Docker (Docker Desktop est déjà installé côté Windows)
 #   docker pull sagemath/sagemath
-#   alias sage='docker run -it --rm -v "$PWD":/home/sage/work -w /home/sage/work sagemath/sagemath sage'
+#   puis : bash setup/setup-experts.sh --sage   (installe la commande `sage`)
 # ou conda : mamba create -n sage sage python=3.11
 
 # ---------------------------------------------------------------- alias
@@ -104,6 +104,5 @@ alias patchbin='$VENV/bin/python "\$CTF/toolkit/reverse/patch.py"'
 alias ghidra='$TOOLS/ghidra/ghidraRun'
 alias jadx='$TOOLS/jadx/bin/jadx-gui'
 alias pycdc='$TOOLS/pycdc/pycdc'
-alias sage='docker run -it --rm -v "\$PWD":/home/sage/work -w /home/sage/work sagemath/sagemath sage'
 EOF
 ok "alias ajoutés à ~/.bashrc  (ouvre un nouveau terminal puis tape : ctf)"

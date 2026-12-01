@@ -20,6 +20,25 @@ cd /mnt/c/Users/DELL/Desktop/CTF-Training
 bash setup/setup-wsl.sh            # 20-40 min : outils, venv ~/ctf-venv, alias. Demande le mot de passe Linux (sudo).
 ```
 
+Outils experts en plus (sans sudo, ~400 Mo ; `--sage` ~5 Go avec Docker Desktop lancé ; `--cado` ~30 min de compilation) :
+
+```bash
+bash setup/setup-experts.sh --sage --cado
+```
+
+| Alias | Outil | Pour |
+|---|---|---|
+| `cyberchef` | CyberChef hors-ligne (`C:\Users\<toi>\ctf-tools`) | décodages / XOR à la main, sans Internet (infra de la finale isolée) |
+| `sage` | SageMath (Docker) | Coppersmith, LLL, courbes elliptiques, logarithme discret |
+| `cado N` | cado-nfs | factoriser un n RSA de 200 à 400 bits |
+| `xortool` | xortool | longueur de clé + clé XOR |
+| `floss` | FLOSS (Mandiant) | chaînes obfusquées / construites à l'exécution dans un binaire |
+| `capa` | capa (Mandiant) | ce que fait un binaire (constantes crypto, anti-debug…) |
+| `diec` / `die` | Detect It Easy | packer, compilateur, langage d'un binaire |
+| `dnspy` | dnSpyEx | décompiler et déboguer du .NET |
+| `apktool` | apktool | ressources et smali d'un APK (complète jadx) |
+| (Python) | `owiener`, `lief`, `pefile`, `dnfile`, `ropper` | Wiener, analyse / patch ELF-PE-.NET, gadgets |
+
 Puis **ferme et rouvre le terminal Ubuntu** (pour charger les alias), et vérifie :
 
 ```bash
@@ -46,6 +65,9 @@ python lab/submit.py c01 "CONGO{...}"            # soumettre — flag ENTRE GUIL
 python lab/submit.py --score                     # tableau des scores
 ```
 
+Quand un script trouve un flag, il écrit `ETAPES.md` à côté du fichier : la voie suivie, pourquoi elle marche,
+et les commandes pour la refaire à la main. Procédure complète : `docs/05-tracer-la-voie-du-flag.md`.
+
 Puis : journal (`comprendre/journal/`) + grille (`comprendre/grille-auto-evaluation.md`).
 Ne pas ouvrir `lab/challenges/.answers.json` ni `lab/.sources/` : ce sont les solutions.
 
@@ -59,6 +81,8 @@ Ne pas ouvrir `lab/challenges/.answers.json` ni `lab/.sources/` : ce sont les so
 | `[sudo] password for sanctifier` | mot de passe **Linux** (pas Windows), invisible quand on tape | oublié ? dans PowerShell : `wsl -d Ubuntu -u root passwd sanctifier` |
 | `ModuleNotFoundError: No module named 'Crypto'` | venv non activé | `ctf` |
 | `[!] absents des dépôts apt : radare2` | normal sur Ubuntu 22.04 | rien à faire (optionnel, Ghidra suffit) |
+| `[!] seulement N Go libres sur C:` | disque C: presque plein (le disque d'Ubuntu est dessus) | libérer de la place ; Docker : `docker system prune -a` puis compacter `docker_data.vhdx` (diskpart, `compact vdisk`) |
+| `docker: … docs.docker.com/go/wsl2/` dans Ubuntu | intégration WSL de Docker désactivée | Docker Desktop → Settings → Resources → WSL integration → cocher Ubuntu |
 | `Permission denied` en régénérant le lab | un terminal est ouvert dans un dossier du lab | `cd` à la racine puis relancer |
 
 ## Arborescence
@@ -70,6 +94,7 @@ docs/
   02-methodologie-reverse.md    arbre de décision reverse (ELF, Go, .NET, APK, pyc, VM, anti-debug)
   03-plan-entrainement.md       planning jour par jour jusqu'au 7/12 + ressources
   04-template-writeup.md        modèle de write-up (obligatoire pour le top 10)
+  05-tracer-la-voie-du-flag.md  quand un flag tombe : lire ETAPES.md, rejouer à la main, écrire le write-up
 comprendre/                     COMPRÉHENSION + JURY : fiches par attaque, grille d'auto-évaluation, quiz oral, journal
   00-convaincre-le-jury.md      ce que le jury cherche, structure, vocabulaire, pièges « texte IA »
   grille-auto-evaluation.md     niveau 0 à 3 par notion, avec preuve (à mettre à jour chaque soir)
@@ -78,6 +103,7 @@ comprendre/                     COMPRÉHENSION + JURY : fiches par attaque, gril
   journal/MODELE-journal.md     journal quotidien (matière première des write-ups)
 toolkit/
   triage.py                     POINT D'ENTRÉE : identifie le fichier, cherche le flag, donne la checklist
+  etapes.py                     journal ETAPES.md : chaque flag trouvé -> étapes, pourquoi, commandes à la main
   crypto/rsa_attack.py          10 attaques RSA automatiques (petit e, Håstad, module commun, Wiener, Fermat...)
   crypto/xor_attack.py          XOR un octet / clé répétée / crib
   crypto/classical.py           César, Atbash, Affine, Vigenère (IC + Kasiski + chi²)
@@ -98,12 +124,13 @@ lab/
   servers.py                    services réseau locaux (ECB, padding oracle, hash ext)
   submit.py                     soumission des flags (10 essais max) + tableau des scores
 setup/setup-wsl.sh              installation complète de l'environnement (Ubuntu/WSL)
+setup/setup-experts.sh          outils experts en plus : CyberChef, Sage, cado-nfs, FLOSS, capa, DIE, dnSpyEx, apktool
 tests/test_pipeline.py          génère un lab temporaire et vérifie que chaque outil trouve le flag
 ```
 
 ## Pipeline (pour chaque challenge)
 
-`LIRE → triage → hypothèse (docs/01, 02) → outil auto → manuel (templates) → vérifier → soumettre → noter`
+`LIRE → triage → hypothèse (docs/01, 02) → outil auto → manuel (templates) → vérifier → ETAPES.md rejoué à la main → soumettre → noter`
 
 > ⚠️ 10 tentatives max par flag. Un write-up généré par IA sans compréhension est annulé.
 > Pendant la finale, « aucune aide extérieure » : demande aux organisateurs si les assistants IA sont autorisés.

@@ -17,6 +17,7 @@ import binascii
 import gzip
 import os
 import re
+import shlex
 import sys
 import urllib.parse
 import zlib
@@ -24,6 +25,7 @@ import zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from common import find_flags, printable_ratio  # noqa: E402
 from crypto.classical import atbash, caesar  # noqa: E402
+from etapes import Etapes  # noqa: E402
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 MORSE = {
@@ -192,6 +194,70 @@ def search(data: bytes, depth: int, path=(), seen=None, results=None):
     return results
 
 
+# Pour le journal ETAPES.md : comment reconnaître chaque couche + commande à la main (stdin -> stdout).
+def _py(expr: str) -> str:
+    return f"python3 -c \"import sys,base64,zlib,urllib.parse;d=sys.stdin.buffer.read().strip();sys.stdout.buffer.write({expr})\""
+
+
+EXPLICATIONS = {
+    "base64": ("alphabet A-Z a-z 0-9 + / (ou - _), longueur multiple de 4, souvent terminé par = : "
+               "3 octets deviennent 4 caractères", "base64 -d"),
+    "base32": ("uniquement A-Z et 2-7, padding = : 5 octets deviennent 8 caractères", "base32 -d"),
+    "hex": ("uniquement 0-9 a-f, longueur paire : 1 octet = 2 caractères", "xxd -r -p"),
+    "base85": ("alphabet très large (ponctuation comprise), plus compact que base64",
+               _py("base64.b85decode(d)")),
+    "base58": ("comme base64 sans 0 O I l + / (alphabet Bitcoin)", "CyberChef « From Base58 »"),
+    "binary": ("uniquement 0 et 1, longueur multiple de 8 : 1 octet = 8 bits",
+               _py("int(d,2).to_bytes(len(d)//8,'big')")),
+    "decimal": ("nombres < 256 séparés : chaque nombre est un code ASCII",
+                _py("bytes(int(x) for x in d.replace(b',',b' ').split())")),
+    "octal": ("groupes de chiffres 0-7 : codes ASCII en base 8",
+              _py("bytes(int(x,8) for x in d.split())")),
+    "url": ("séquences %XX : encodage d'URL", _py("urllib.parse.unquote_to_bytes(d)")),
+    "morse": ("uniquement . - / et espaces", "CyberChef « From Morse Code »"),
+    "zlib/gzip": ("données binaires d'en-tête 78 9c / 78 da (zlib) ou 1f 8b (gzip) : c'est compressé",
+                  _py("zlib.decompress(d,47)")),
+    "int->bytes": ("un grand entier décimal : souvent un message RSA déchiffré (long_to_bytes)",
+                   _py("int(d).to_bytes((int(d).bit_length()+7)//8,'big')")),
+    "rot13": ("lettres décalées de 13 (CONGO devient PBATB) ; ROT13 est son propre inverse",
+              "tr 'A-Za-z' 'N-ZA-Mn-za-m'"),
+    "rot47": ("comme ROT13 mais sur tous les caractères imprimables ! à ~ (ponctuation brouillée)",
+              "tr '!-~' 'P-~!-O'"),
+    "atbash": ("alphabet inversé A<->Z, B<->Y (CONGO devient XLMTL)",
+               "tr 'A-Za-z' 'ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba'"),
+    "reverse": ("texte écrit à l'envers (}...{OGNOC)", _py("d[::-1]")),
+}
+
+
+def _tr_caesar(k: int) -> str:
+    up = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    lo = up.lower()
+    return f"tr 'A-Za-z' '{up[k:] + up[:k]}{lo[k:] + lo[:k]}'"
+
+
+def documenter(path: tuple, data: bytes, et: Etapes):
+    """Rejoue le chemin trouvé couche par couche pour remplir le journal."""
+    et.etape("Lecture du fichier", "on part des données brutes, espaces de début/fin retirés", resultat=data)
+    cmds = []
+    for name in path:
+        if name.startswith("caesar"):
+            k = int(name[len("caesar(+"):-1])
+            data = caesar(_s(data), k).encode("latin-1")
+            why, cmd = (f"il reste des lettres lisibles mais décalées : le décalage +{k} fait apparaître "
+                        "CONGO{ (testé sur les 25 décalages)", _tr_caesar(k))
+        else:
+            data = DECODERS[name](data)
+            why, cmd = EXPLICATIONS[name]
+        cmds.append(cmd)
+        et.etape(f"Décodage {name}", why, cmd, data)
+    if cmds and all(not c.startswith("CyberChef") for c in cmds):
+        src = shlex.quote(et.source) if et.source else "fichier"
+        et.etape("Tout en une commande", "chaque couche passe sa sortie à la suivante (pipe |)",
+                 f"cat {src} | " + " | ".join(cmds))
+    et.question(f"Combien de couches ({len(path)}) et dans quel ordre ? Pourquoi cet ordre se défait à l'envers ?")
+    et.question("Encodage ≠ chiffrement : pourquoi aucune de ces couches ne protège le secret ?")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("data", nargs="?")
@@ -204,6 +270,11 @@ def main():
         print("[-] Aucun flag trouvé. Essaie CyberChef (Magic, profondeur 5+) ou augmente --depth.")
     for path, flags, out in res:
         print(f"[+] {' -> '.join(path) or '(brut)'}  =>  {', '.join(flags)}")
+    if res:
+        path, flags, _ = min(res, key=lambda r: len(r[0]))  # le chemin le plus court = le plus probable
+        et = Etapes("decode.py", a.file)
+        documenter(path, data, et)
+        et.flag(flags)
 
 
 if __name__ == "__main__":

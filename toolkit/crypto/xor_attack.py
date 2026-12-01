@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from common import english_score, find_flags, hamming, xor  # noqa: E402
+from etapes import Etapes  # noqa: E402
 
 
 def single_byte(data: bytes, top: int = 3):
@@ -86,6 +87,10 @@ def main():
     a = ap.parse_args()
     data = load(a.file, a.hex, a.b64)
     print(f"[i] {len(data)} octets")
+    et = Etapes("xor_attack.py", a.file)
+    fmt = "hexadécimal" if a.hex else "base64" if a.b64 else "binaire brut"
+    et.etape(f"Lecture du chiffré ({fmt}, {len(data)} octets)",
+             "XOR : c = m ⊕ k, et comme x ⊕ x = 0, on a aussi m = c ⊕ k et k = c ⊕ m", resultat=data)
 
     if a.crib:
         crib = a.crib.encode()
@@ -107,6 +112,14 @@ def main():
                              bytes(k[(i - a.crib_offset) % L] for i in range(L)))
                     print(pt)
                     print("FLAG :", find_flags(pt))
+                    if find_flags(pt):
+                        et.etape(f"Crib {a.crib!r} à la position {a.crib_offset}",
+                                 "on connaît un bout du clair : k = c ⊕ m donne directement les octets de clé",
+                                 f"bytes(c[{a.crib_offset} + i] ^ m[i] for i in range({len(crib)}))", k)
+                        et.etape(f"La clé se répète : longueur {L}, clé {k[:L]!r}",
+                                 "les octets de clé déduits sont périodiques : on XORe tout avec ce motif",
+                                 f"xor(data, {k[:L]!r})", pt)
+                        et.flag(find_flags(pt))
                     break
         return
 
@@ -115,6 +128,12 @@ def main():
         print(f"    k=0x{k:02x} score={s:.2f} {pt[:80]!r}")
         if find_flags(pt):
             print("    FLAG :", find_flags(pt))
+            et.etape("Essai des 256 clés d'un octet", "une clé d'un seul octet n'a que 256 valeurs : force "
+                     "brute, chaque résultat est noté selon sa ressemblance à du texte (fréquences)")
+            et.etape(f"Clé 0x{k:02x} retenue", "meilleur score de texte et CONGO{ présent",
+                     f"python3 -c \"d=open('FICHIER','rb').read();print(bytes(b ^ 0x{k:02x} for b in d))\"", pt)
+            et.flag(find_flags(pt))
+            return
 
     lens = [a.keylen] if a.keylen else guess_keylen(data)
     print(f"[*] longueurs de clé candidates : {lens}")
@@ -130,6 +149,19 @@ def main():
     print(f"\n[+] meilleure clé : {key!r} ({key.hex()})\n{pt.decode(errors='replace')}")
     if find_flags(pt):
         print("FLAG :", find_flags(pt))
+        et.etape("Longueur de clé par distance de Hamming",
+                 "pour la bonne longueur L, deux blocs consécutifs donnent texte ⊕ texte (même clé) : peu de "
+                 "bits différents. Pour une mauvaise L, la distance ressemble à de l'aléatoire",
+                 resultat=f"longueurs candidates : {lens} -> L = {len(key)}")
+        et.etape(f"Une colonne = un XOR à un octet -> clé {key!r}",
+                 f"les octets i, i+{len(key)}, i+{2 * len(key)}... sont XORés avec le même octet : "
+                 "on casse chaque colonne par fréquences")
+        et.etape("Déchiffrement", "on XORe tout le chiffré avec la clé répétée",
+                 f"python3 -c \"k={key!r};d=open('FICHIER','rb').read();"
+                 f"print(bytes(b ^ k[i % len(k)] for i, b in enumerate(d)))\"", pt)
+        et.question("Pourquoi réutiliser une clé courte casse le XOR, alors qu'un masque jetable (OTP) est "
+                    "incassable ?")
+        et.flag(find_flags(pt))
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from common import crt, egcd, find_flags, invmod, iroot, isqrt, l2b  # noqa: E402
+from etapes import Etapes  # noqa: E402
 
 
 # ============================================================ outils de base
@@ -259,8 +260,47 @@ def report(name, m):
     return data
 
 
-def run_all(keys, quiet=False):
+# Pour le journal ETAPES.md : comment refaire chaque attaque à la main (Python, venv ctf).
+A_LA_MAIN = {
+    "attack_prime_n": "d = pow(e, -1, n - 1); m = pow(c, d, n)",
+    "attack_small_e": "import gmpy2; m, exact = gmpy2.iroot(c, e)   # exact doit valoir True",
+    "attack_trial": "p = next(p for p in range(2, 10**6) if n % p == 0); q = n // p",
+    "attack_fermat": "a = isqrt(n) + 1 ; augmenter a jusqu'à ce que a*a - n soit un carré b*b ; p, q = a - b, a + b",
+    "attack_wiener": "parcourir les réduites k/d de e/n (fraction continue) ; tester m = pow(c, d, n)",
+    "attack_pollard_pm1": "a = 2 ; pour j = 2..B : a = pow(a, j, n) ; p = gcd(a - 1, n)",
+    "attack_sympy_factor": "from sympy import factorint; factorint(n)   # ou factordb.com",
+    "attack_common_factor": "from math import gcd; p = gcd(n1, n2); q1 = n1 // p",
+    "attack_common_modulus": "g, u, v = egcd(e1, e2)  # e1*u + e2*v = 1 ; m = pow(c1, u, n) * pow(c2, v, n) % n",
+    "attack_hastad": "x = CRT([c1, c2, c3], [n1, n2, n3]) ; m = gmpy2.iroot(x, e)[0]",
+}
+FINALE = "phi = (p - 1) * (q - 1); d = pow(e, -1, phi); m = pow(c, d, n)"
+
+
+def documenter(et, keys, name, atk, tried, m, e, n, c):
+    """Remplit le journal ETAPES.md pour une attaque réussie."""
+    et.etape("Lecture des paramètres",
+             "le fichier contient n (module), e (exposant public) et c (chiffré) : c = m^e mod n",
+             resultat=", ".join(f"n={k['n'].bit_length()} bits e={k['e']}" for k in keys))
+    if tried:
+        et.etape("Attaques essayées sans succès", "on teste de la moins chère à la plus chère",
+                 resultat=", ".join(tried))
+    doc = " ".join((atk.__doc__ or "").split())
+    main = A_LA_MAIN.get(atk.__name__)
+    if atk.__name__ not in ("attack_small_e", "attack_common_modulus", "attack_hastad", "attack_wiener"):
+        main = f"{main} ; puis {FINALE}" if main else FINALE
+    et.etape(f"Attaque réussie : {name}", doc, main)
+    if c is not None:
+        et.etape("Vérification", "on rechiffre m : m^e mod n doit redonner exactement c",
+                 f"assert pow(m, {e}, n) == c", "OK" if pow(m, e, n) == c % n else "non vérifiable")
+    et.etape("Conversion entier -> texte", "m est un entier : ses octets (big-endian) forment le message",
+             "from Crypto.Util.number import long_to_bytes; print(long_to_bytes(m))", l2b(m))
+    et.question("Quelle propriété des paramètres (taille de e, de d, proximité de p et q, réutilisation...) "
+                "rendait cette attaque possible ? Montre-la avec les vraies valeurs.")
+
+
+def run_all(keys, quiet=False, et=None):
     results = []
+    tried = []
     for idx, k in enumerate(keys):
         if "c" not in k:
             continue
@@ -273,15 +313,27 @@ def run_all(keys, quiet=False):
                 print(f"    ! {atk.__name__} : {exc}")
                 continue
             if m is not None and pow(m, k["e"], k["n"]) == k["c"] % k["n"]:
-                results.append(report(f"clé {idx} / {atk.__name__}", m))
+                data = report(f"clé {idx} / {atk.__name__}", m)
+                results.append(data)
+                if et and find_flags(data):
+                    documenter(et, keys, f"clé {idx} / {atk.__name__}", atk, tried, m, k["e"], k["n"], k["c"])
+                    et.flag(find_flags(data))
+                    et = None  # un seul journal par exécution
                 break
+            tried.append(atk.__name__)
     if len(keys) > 1:
         for atk in MULTI_KEY_ATTACKS:
             if not quiet:
                 print(f"[*] multi-clés: {atk.__name__} ...", flush=True)
             for m in atk(keys):
                 if m is not None:
-                    results.append(report(atk.__name__, m))
+                    data = report(atk.__name__, m)
+                    results.append(data)
+                    if et and find_flags(data):
+                        documenter(et, keys, atk.__name__, atk, tried, m, keys[0]["e"], keys[0]["n"], None)
+                        et.flag(find_flags(data))
+                        et = None
+            tried.append(atk.__name__)
     if not results:
         print("[-] Rien trouvé. Pistes : factordb.com, RsaCtfTool, yafu/cado-nfs, "
               "relire l'énoncé (fuite de p, dp, bits de d ? -> Coppersmith/Sage).")
@@ -331,11 +383,18 @@ def main():
         ap.error("donne -n/-c ou -f")
     print(f"[i] {len(keys)} jeu(x) de paramètres : " +
           ", ".join(f"n={k['n'].bit_length()}b e={k['e']}" for k in keys))
+    et = Etapes("rsa_attack.py", args.file)
     if args.p:
         k = keys[0]
-        report("facteur fourni", _decrypt_two(k["c"], k["e"], k["n"], args.p))
+        m = _decrypt_two(k["c"], k["e"], k["n"], args.p)
+        data = report("facteur fourni", m)
+        if m is not None and find_flags(data):
+            et.etape("Facteur p fourni", "connaître p donne q = n // p, donc phi(n) et d", f"q = n // p ; {FINALE}")
+            et.etape("Conversion entier -> texte", "les octets de m forment le message",
+                     "long_to_bytes(m)", data)
+            et.flag(find_flags(data))
         return
-    run_all(keys)
+    run_all(keys, et=et)
 
 
 if __name__ == "__main__":

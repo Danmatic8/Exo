@@ -25,6 +25,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from common import EN_FREQ, FR_FREQ, find_flags  # noqa: E402
+from etapes import Etapes  # noqa: E402
 
 A = "abcdefghijklmnopqrstuvwxyz"
 
@@ -150,29 +151,74 @@ def main():
         ap.error("texte ou -f requis")
     freq = FR_FREQ if a.lang == "fr" else EN_FREQ
 
+    et = Etapes(f"classical.py {a.mode}", a.file)
+    et.etape("Lecture du texte", "des lettres, ponctuation et chiffres conservés : substitution classique probable",
+             resultat=text)
+    pt = None
     if a.mode == "rot13":
-        print(caesar(text, 13))
+        pt = caesar(text, 13)
+        print(pt)
+        et.etape("ROT13", "chaque lettre avance de 13 ; 13 + 13 = 26, donc ROT13 est son propre inverse",
+                 "tr 'A-Za-z' 'N-ZA-Mn-za-m'", pt)
     elif a.mode == "atbash":
-        print(atbash(text))
+        pt = atbash(text)
+        print(pt)
+        et.etape("Atbash", "alphabet miroir : A<->Z, B<->Y... (lettre n° i -> n° 25-i)",
+                 "tr 'A-Za-z' 'ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba'", pt)
     elif a.mode == "caesar":
-        for s, k, pt in caesar_all(text, freq)[:5]:
-            print(f"shift={k:2d}  {pt[:150]}")
+        res = caesar_all(text, freq)
+        for _, k, cand in res[:5]:
+            print(f"shift={k:2d}  {cand[:150]}")
+        _, k, pt = res[0]
+        et.etape("Essai des 26 décalages", "seulement 26 clés possibles : on les teste toutes (force brute)",
+                 "for k in range(26): print(k, caesar(texte, -k))")
+        et.etape(f"Choix du décalage {k}",
+                 "on garde le texte qui contient CONGO{ ou dont les fréquences de lettres ressemblent le plus "
+                 "à la langue (chi² minimal)", resultat=pt)
+        up = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        dec = up[(-k) % 26:] + up[:(-k) % 26]
+        et.etape("Déchiffrement", f"reculer chaque lettre de {k}", f"tr 'A-Za-z' '{dec}{dec.lower()}'", pt)
+        et.question(f"Vérifie à la main sur la lettre C : {k} positions plus loin, quelle lettre trouves-tu "
+                    "dans le chiffré ?")
     elif a.mode == "affine":
-        for s, ab, pt in affine_all(text, freq)[:5]:
-            print(f"(a,b)={ab}  {pt[:150]}")
+        res = affine_all(text, freq)
+        for _, ab, cand in res[:5]:
+            print(f"(a,b)={ab}  {cand[:150]}")
+        _, (ka, kb), pt = res[0]
+        et.etape("Essai des 312 clés (a, b)", "E(x) = a*x + b mod 26 ; a doit être inversible mod 26 "
+                 "(impair et différent de 13) : 12 × 26 = 312 couples")
+        et.etape(f"Clé retenue a={ka}, b={kb}",
+                 "D(y) = a^-1 * (y - b) mod 26 ; fréquences les plus proches de la langue",
+                 f"a_inv = pow({ka}, -1, 26)", pt)
+        et.question("Pourquoi a doit-il être premier avec 26 ? Que se passe-t-il avec a = 2 ?")
     elif a.mode == "vigenere":
         if a.key:
             pt = vigenere_decrypt(text, a.key)
             print(pt)
+            et.etape(f"Déchiffrement avec la clé {a.key!r}",
+                     "chaque lettre recule de la lettre de clé correspondante",
+                     f"python toolkit/crypto/classical.py vigenere -f FICHIER --key {a.key}", pt)
         else:
             res, kas = vigenere_crack(text, freq)
             print(f"[i] Kasiski (longueur: votes) : {kas}")
-            for L, avg, key, pt in res:
-                print(f"[+] L={L} IC={avg:.4f} clé={key!r}\n    {pt[:200]}")
-            pt = res[0][3]
-    if a.mode in ("vigenere",) and find_flags(pt):
+            for L, avg, key, cand in res:
+                print(f"[+] L={L} IC={avg:.4f} clé={key!r}\n    {cand[:200]}")
+            L, avg, key, pt = res[0]
+            et.etape("Méthode de Kasiski",
+                     "les trigrammes répétés sont espacés d'un multiple de la longueur de clé",
+                     resultat=f"longueurs les plus votées : {kas}")
+            et.etape(f"Indice de coïncidence -> longueur L = {L}",
+                     "en coupant le texte en L colonnes, chaque colonne est un César : son IC remonte vers "
+                     "celui de la langue (≈0.066 anglais, ≈0.078 français) au lieu de ≈0.038 (aléatoire)",
+                     resultat=f"IC moyen = {avg:.4f}")
+            et.etape(f"Une lettre de clé par colonne -> clé {key!r}",
+                     "chaque colonne est un César : on garde le décalage dont les fréquences collent le mieux (chi²)")
+            et.etape("Déchiffrement", "chaque lettre recule de la lettre de clé correspondante",
+                     f"python toolkit/crypto/classical.py vigenere -f FICHIER --key {key}", pt)
+            et.question("Chiffre « CONGO » toi-même avec la clé trouvée : retrouves-tu le début du chiffré ?")
+    if pt and find_flags(pt):
         print("FLAG :", find_flags(pt))
-
+        et.flag(find_flags(pt))
 
 if __name__ == "__main__":
     main()
